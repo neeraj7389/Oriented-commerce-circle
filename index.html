@@ -172,15 +172,15 @@ body.loaded .hero-copy h1 .line:nth-child(2)>span{transition-delay:.14s}
 .scroll-cue .wire::after{content:"";position:absolute;inset:0;background:var(--rust);transform:translateX(-100%);animation:wire 2.6s var(--ease) infinite}
 @keyframes wire{55%{transform:translateX(0)}100%{transform:translateX(100%)}}
 .story-envelope{position:absolute;left:50%;top:47%;width:min(430px,72vw);aspect-ratio:1.55;z-index:7;opacity:0;pointer-events:none;perspective:1100px}
-.env-body{position:absolute;inset:0;border-radius:6px;border:1px solid rgba(74,53,32,.5);
+.env-body{position:absolute;inset:0;z-index:3;border-radius:6px;border:1px solid rgba(74,53,32,.5);
   background:linear-gradient(160deg,#f8edd0,#e9d5ab 58%,#dcc294);box-shadow:0 44px 80px -34px rgba(43,28,16,.65);overflow:hidden}
 .env-body::before{content:"";position:absolute;inset:0;background:linear-gradient(28deg,transparent 49.6%,rgba(74,53,32,.34) 50%,transparent 50.4%),linear-gradient(-28deg,transparent 49.6%,rgba(74,53,32,.34) 50%,transparent 50.4%)}
-.env-flap{position:absolute;left:0;right:0;top:0;height:52%;z-index:3;transform-origin:top center;
+.env-flap{position:absolute;left:0;right:0;top:0;height:52%;z-index:4;transform-origin:top center;backface-visibility:hidden;
   clip-path:polygon(0 0,100% 0,50% 100%);background:linear-gradient(180deg,#f3e3bc,#e2cb9c)}
-.env-seal{position:absolute;left:50%;top:47%;z-index:4;width:72px;height:72px;transform:translate(-50%,-50%);border-radius:48% 52% 55% 45%/52% 46% 54% 48%;
+.env-seal{position:absolute;left:50%;top:47%;z-index:5;width:72px;height:72px;transform:translate(-50%,-50%);border-radius:48% 52% 55% 45%/52% 46% 54% 48%;
   display:grid;place-items:center;color:#f6d9c8;font-family:var(--serif);font-style:italic;font-weight:700;font-size:1.5rem;
   background:radial-gradient(circle at 34% 28%,#c65a3a,#9c3d24 55%,#6f2817);box-shadow:inset 0 0 0 5px rgba(246,217,200,.16),0 14px 28px -12px rgba(111,40,23,.8)}
-.env-result{position:absolute;left:7%;right:7%;top:8%;z-index:2;background:var(--cream);border:1px solid var(--line);border-radius:4px;
+.env-result{position:absolute;left:7%;right:7%;top:8%;z-index:2;opacity:0;visibility:hidden;background:var(--cream);border:1px solid var(--line);border-radius:4px;
   padding:20px 22px;text-align:center;box-shadow:var(--shadow-sm)}
 .env-result b{font-family:var(--serif);font-size:3rem;line-height:1;font-weight:700}
 .env-result span{display:block;margin-top:5px;color:var(--muted)}
@@ -209,6 +209,9 @@ body.loaded .hero-copy h1 .line:nth-child(2)>span{transition-delay:.14s}
 .workflow-node i{display:block;width:13px;height:13px;margin:-31px auto 18px;border-radius:50%;background:var(--parchment-2);border:2px solid var(--rust)}
 .workflow-node b{font-family:var(--serif);font-style:italic;font-size:1.55rem;font-weight:600;display:block;line-height:1.05}
 .workflow-node span{color:var(--muted)}
+/* scroll-story layers stay on the compositor so crossfades never repaint/ghost */
+.hero-copy,.mode-plate,.story-envelope,.story-coin,.story-target{will-change:transform,opacity}
+.hero-art{will-change:transform}
 
 /* sections */
 section.block{padding:clamp(96px,13vw,190px) 0;position:relative}
@@ -1287,7 +1290,7 @@ footer{background:linear-gradient(180deg,#21150d,#140b06);color:#f3e8cf;overflow
     entries.forEach(function(e){
       if(e.isIntersecting){ e.target.classList.add("in"); revealIO.unobserve(e.target); }
     });
-  },{threshold:.16,rootMargin:"0px 0px -6% 0px"});
+  },{threshold:.08,rootMargin:"0px 0px 12% 0px"});
   $$(".reveal,.reveal-l,.reveal-r,.object-reveal,.folio,.ink-title,#workflowDiagram").forEach(function(el){revealIO.observe(el)});
 
   /* counters */
@@ -1348,58 +1351,85 @@ footer{background:linear-gradient(180deg,#21150d,#140b06);color:#f3e8cf;overflow
   var envelope=$("#storyEnvelope"), envFlap=$("#envFlap"), envSeal=$("#envSeal");
   var envResult=$(".env-result",envelope), storyTarget=$("#storyTarget"), scrollCue=$("#scrollCue");
   var storyCoins=$$(".story-coin"), workflowLine=$("#workflowLine"), workflowNodes=$$(".workflow-node");
-  var heroP=0;
+  var heroSticky=$("#heroSticky");
+  /* Story geometry comes from the sticky stage itself (100svh), never from
+     window.innerHeight — the mobile URL bar resizing must not jump progress. */
+  var heroRange=1, heroW=window.innerWidth, heroH=window.innerHeight;
+  function measureHero(){
+    if(!heroStory||!heroSticky) return;
+    heroRange=Math.max(1,heroStory.offsetHeight-heroSticky.offsetHeight);
+    heroW=heroSticky.clientWidth; heroH=heroSticky.clientHeight;
+  }
+  measureHero();
+  var heroP=clamp(window.scrollY/heroRange,0,1);
   function applyHero(p){
-    var exit=ease(seg(p,.04,.27));
+    /* Sequenced crossfades: each layer is fully out (and visibility:hidden,
+       so it can never ghost) before the next one takes its place. */
+    var exit=ease(seg(p,.03,.17));
     heroCopy.style.opacity=String(1-exit);
+    heroCopy.style.visibility=exit>=1?"hidden":"visible";
     heroCopy.style.transform="translateY("+(-110*exit)+"px)";
     heroCopy.style.pointerEvents=exit>.55?"none":"auto";
-    var plateOut=ease(seg(p,.07,.36));
-    modePlate.style.opacity=String(1-.74*plateOut);
+    var plateOut=ease(seg(p,.05,.24));
+    modePlate.style.opacity=String(1-plateOut);
+    modePlate.style.visibility=plateOut>=1?"hidden":"visible";
     modePlate.style.transform="translateX("+(130*plateOut)+"px) scale("+(1-.07*plateOut)+")";
     var artMove=ease(seg(p,.2,.78));
     heroArt.style.transform="translate("+(-34*artMove)+"px,"+(26*artMove)+"px) scale("+(1+.055*artMove)+")";
-    scrollCue.style.opacity=String(1-seg(p,0,.07));
+    var cueOut=seg(p,0,.07);
+    scrollCue.style.opacity=String(1-cueOut);
+    scrollCue.style.visibility=cueOut>=1?"hidden":"visible";
 
-    var envIn=ease(seg(p,.17,.38));
+    var envIn=ease(seg(p,.2,.37));
     var envSettle=ease(seg(p,.72,.94));
     envelope.style.opacity=String(envIn*(1-.58*envSettle));
-    envelope.style.transform="translate(-50%,calc(-50% + "+lerp(150,0,envIn)+"px)) translateX("+(-window.innerWidth*.24*envSettle)+"px) rotate("+(-4*envSettle)+"deg) scale("+lerp(.92,1,envIn)*(1-.12*envSettle)+")";
-    envelope.style.pointerEvents=(p>.2&&p<.78)?"auto":"none";
-    var open=ease(seg(p,.36,.56));
+    envelope.style.visibility=envIn<=0?"hidden":"visible";
+    envelope.style.transform="translate(-50%,calc(-50% + "+lerp(150,0,envIn)+"px)) translateX("+(-heroW*.24*envSettle)+"px) rotate("+(-4*envSettle)+"deg) scale("+lerp(.92,1,envIn)*(1-.12*envSettle)+")";
+    envelope.style.pointerEvents=(p>.24&&p<.78)?"auto":"none";
+    var open=ease(seg(p,.39,.57));
     envFlap.style.transform="rotateX("+(-168*open)+"deg)";
-    envFlap.style.zIndex=open>.45?"1":"3";
+    envFlap.style.zIndex=open>.45?"1":"4";
     envSeal.style.opacity=String(1-open);
+    envSeal.style.visibility=open>=1?"hidden":"visible";
     envSeal.style.transform="translate(-50%,-50%) scale("+(1-.35*open)+") rotate("+(24*open)+"deg)";
-    var resultUp=ease(seg(p,.43,.64));
+    /* The result card sits behind the envelope front (z 2 < 3) and starts
+       fully transparent, so it only appears as it rises out of the opening
+       — never as a faded ghost through the sealed envelope. */
+    var resultUp=ease(seg(p,.47,.65));
     envResult.style.transform="translateY("+(-86*resultUp)+"%)";
-    envResult.style.opacity=String(.25+.75*resultUp);
+    envResult.style.opacity=String(Math.min(1,resultUp*1.6));
+    envResult.style.visibility=resultUp<=0?"hidden":"visible";
 
     storyCoins.forEach(function(coin,i){
-      var t=ease(seg(p,.5+i*.026,.79+i*.026));
-      var dx=window.innerWidth*.27+(i-3)*22;
-      var dy=window.innerHeight*.3+(i%3)*16;
+      var t=ease(seg(p,.55+i*.024,.82+i*.024));
+      var dx=heroW*.27+(i-3)*22;
+      var dy=heroH*.3+(i%3)*16;
       var x=dx*t;
-      var y=dy*t-Math.sin(Math.PI*t)*window.innerHeight*.17;
-      coin.style.opacity=String(t<=0?0:(t>=1?.28:Math.min(1,t*5)));
+      var y=dy*t-Math.sin(Math.PI*t)*heroH*.17;
+      /* Coins fade completely out as they land — no faded coins left
+         sitting over the target card / workflow labels. */
+      coin.style.opacity=String(t<=0||t>=1?0:Math.min(1,t*5)*(1-seg(t,.8,1)));
+      coin.style.visibility=(t<=0||t>=1)?"hidden":"visible";
       coin.style.transform="translate("+x+"px,"+y+"px) rotateY("+(t*720+i*36)+"deg) scale("+(0.72+.28*Math.sin(Math.PI*Math.min(1,t+.12)))+")";
     });
 
-    var targetIn=ease(seg(p,.66,.86));
+    var targetIn=ease(seg(p,.68,.87));
     storyTarget.style.opacity=String(targetIn);
+    storyTarget.style.visibility=targetIn<=0?"hidden":"visible";
     storyTarget.style.transform="translateY("+lerp(44,0,targetIn)+"px)";
     $$(".target-line",storyTarget).forEach(function(line,i){
-      line.style.transform="scaleX("+ease(seg(p,.72+i*.05,.9+i*.05))+")";
+      line.style.transform="scaleX("+ease(seg(p,.74+i*.05,.92+i*.05))+")";
     });
 
     workflowLine.style.transform="scaleX("+ease(seg(p,.7,.95))+")";
     workflowNodes.forEach(function(node,i){
       var n=ease(seg(p,.72+i*.045,.9+i*.045));
       node.style.opacity=String(n);
+      node.style.visibility=n<=0?"hidden":"visible";
       node.style.transform="translateY("+lerp(34,0,n)+"px)";
     });
   }
-  if(!reduced && heroStory) applyHero(0);
+  if(!reduced && heroStory) applyHero(heroP);
 
   /* parallax + header + walk pill */
   var parallaxEls=$$("[data-parallax]");
@@ -1423,25 +1453,44 @@ footer{background:linear-gradient(180deg,#21150d,#140b06);color:#f3e8cf;overflow
     else{ window.scrollTo({top:0,behavior:reduced?"auto":"smooth"}); }
   });
 
-  function frame(){
+  /* One rAF loop, but it only writes styles when something actually moved:
+     idle frames do no layout reads and no style writes, so scrolling never
+     competes with the animation for the main thread. Smoothing is
+     time-based (same feel at any refresh rate) and tightly clamped, so the
+     story can never trail far behind the scroll position and spill into
+     the next section when the sticky stage releases. */
+  var lastTs=0, lastY=-1;
+  function frame(ts){
+    var y=window.scrollY;
     if(!reduced && heroStory){
-      var rect=heroStory.getBoundingClientRect();
-      var total=Math.max(1,heroStory.offsetHeight-window.innerHeight);
-      var target=clamp(-rect.top/total,0,1);
-      heroP+=(target-heroP)*.075;
-      if(Math.abs(target-heroP)<.0004) heroP=target;
-      applyHero(heroP);
-      parallaxEls.forEach(function(el){
-        var r=el.getBoundingClientRect();
-        if(r.bottom<-80||r.top>window.innerHeight+80) return;
-        var speed=parseFloat(el.getAttribute("data-parallax"))||0;
-        var offset=clamp((r.top+r.height/2-window.innerHeight/2)*speed,-48,48);
-        el.style.translate="0 "+offset.toFixed(1)+"px";
-      });
+      var target=clamp(y/heroRange,0,1);
+      var diff=target-heroP;
+      if(diff!==0){
+        var dt=lastTs?Math.min(50,ts-lastTs):16.7;
+        heroP+=diff*(1-Math.exp(-dt/55));
+        if(Math.abs(target-heroP)>.06) heroP=target-(diff>0?.06:-.06);
+        if(Math.abs(target-heroP)<.0005) heroP=target;
+        applyHero(heroP);
+      }
+      if(y!==lastY){
+        parallaxEls.forEach(function(el){
+          var r=el.getBoundingClientRect();
+          if(r.bottom<-80||r.top>window.innerHeight+80) return;
+          var speed=parseFloat(el.getAttribute("data-parallax"))||0;
+          var offset=clamp((r.top+r.height/2-window.innerHeight/2)*speed,-48,48);
+          el.style.translate="0 "+offset.toFixed(1)+"px";
+        });
+      }
     }
-    updateChrome();
+    lastTs=ts;
+    if(y!==lastY){ updateChrome(); lastY=y; }
     requestAnimationFrame(frame);
   }
+  window.addEventListener("resize",function(){
+    measureHero();
+    if(!reduced && heroStory){ heroP=clamp(window.scrollY/heroRange,0,1); applyHero(heroP); }
+    lastY=-1;
+  },{passive:true});
   requestAnimationFrame(frame);
 
   /* auto-playing tab panels */
